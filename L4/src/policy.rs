@@ -43,15 +43,17 @@ impl AppPolicy {
     }
 
     /// Allows the given syscall number (`0..MAX_SYSCALL`).
-    pub fn allow_syscall(&mut self, syscall: usize) {
-        assert!(syscall < MAX_SYSCALL, "syscall number out of range");
+    pub fn allow_syscall(&mut self, syscall: usize) -> bool {
+        if syscall >= MAX_SYSCALL { return false; }
         self.allowed_syscalls[syscall / 8] |= 1 << (syscall % 8);
+        true
     }
 
     /// Denies the given syscall number (`0..MAX_SYSCALL`).
-    pub fn deny_syscall(&mut self, syscall: usize) {
-        assert!(syscall < MAX_SYSCALL, "syscall number out of range");
+    pub fn deny_syscall(&mut self, syscall: usize) -> bool {
+        if syscall >= MAX_SYSCALL { return false; }
         self.allowed_syscalls[syscall / 8] &= !(1 << (syscall % 8));
+        true
     }
 
     /// Returns `true` if the syscall number is permitted by this policy.
@@ -81,7 +83,7 @@ impl AppPolicy {
     }
 
     /// Deserializes a policy from a decrypted 512-byte sector buffer.
-    pub fn from_sector(sector: &[u8; SECTOR_SIZE]) -> Self {
+    fn from_sector(sector: &[u8; SECTOR_SIZE]) -> Self {
         let mut sha256 = [0u8; HASH_LEN];
         let mut allowed_syscalls = [0u8; BITMAP_LEN];
         sha256.copy_from_slice(&sector[..HASH_LEN]);
@@ -121,18 +123,6 @@ impl AppPolicy {
         diff == 0
     }
 
-    /// Encrypts the policy with XTS-AES-256 and writes it to `sector_index`.
-    pub fn save_encrypted(&self, sector_index: usize, key: &[u8; 64]) {
-        let raw = self.authenticated_sector(sector_index, key);
-        decrypt::encrypt_sector(sector_index, key, &raw);
-    }
-
-    /// Reads and decrypts the policy at `sector_index` into memory (disk stays encrypted).
-    pub fn load_encrypted(sector_index: usize, key: &[u8; 64]) -> Option<Self> {
-        let raw = decrypt::decrypt_sector(sector_index, key);
-        let policy = Self::from_sector(&raw);
-        policy.has_valid_tag(sector_index, key).then_some(policy)
-    }
 }
 
 /// Maps a SHA-256 digest to its starting sector slot.
@@ -148,6 +138,11 @@ fn is_empty_sector(raw: &[u8; SECTOR_SIZE]) -> bool {
     raw.iter().all(|&b| b == 0)
 }
 
+#[inline]
+fn next_sector(sector: usize, total: usize) -> usize {
+    if sector == total - 1 { 0 } else { sector + 1 }
+}
+
 /// Searches for a policy by its SHA-256 digest using direct hash indexing
 /// (linear probing on collision). Typically finishes in **1 disk read**.
 ///
@@ -161,8 +156,8 @@ pub fn find_by_hash(sha256: &[u8; HASH_LEN], key: &[u8; 64]) -> Option<(usize, A
     let xts = Xts256::new(key);
     let start = hash_to_slot(sha256, total);
 
-    for step in 0..total {
-        let sector_index = (start + step) % total;
+    let mut sector_index = start;
+    for _ in 0..total {
         let mut raw = read::read_sector(sector_index);
 
         // An all-zero raw sector means the slot was never written, so stop probing.
@@ -175,6 +170,7 @@ pub fn find_by_hash(sha256: &[u8; HASH_LEN], key: &[u8; 64]) -> Option<(usize, A
         if policy.verify_hash(sha256) && policy.has_valid_tag(sector_index, key) {
             return Some((sector_index, policy));
         }
+        sector_index = next_sector(sector_index, total);
     }
 
     None
@@ -197,8 +193,8 @@ pub fn store_by_hash(policy: &AppPolicy, key: &[u8; 64]) -> Result<usize, &'stat
     let xts = Xts256::new(key);
     let start = hash_to_slot(&policy.sha256, total);
 
-    for step in 0..total {
-        let sector_index = (start + step) % total;
+    let mut sector_index = start;
+    for _ in 0..total {
         let mut raw = read::read_sector(sector_index);
 
         if is_empty_sector(&raw) {
@@ -216,6 +212,7 @@ pub fn store_by_hash(policy: &AppPolicy, key: &[u8; 64]) -> Result<usize, &'stat
             read::write_sector(sector_index, &buf);
             return Ok(sector_index);
         }
+        sector_index = next_sector(sector_index, total);
     }
 
     Err("disk is full")
@@ -230,7 +227,9 @@ pub fn write_by_hash(
 ) -> Result<usize, &'static str> {
     let mut policy = AppPolicy::new(*sha256);
     for &syscall in allowed_syscalls {
-        policy.allow_syscall(syscall);
+        if !policy.allow_syscall(syscall) {
+            return Err("syscall number out of range");
+        }
     }
     store_by_hash(&policy, key)
 }

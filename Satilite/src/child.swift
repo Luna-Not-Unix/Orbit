@@ -17,7 +17,7 @@ func setupDev(root: String) {
     }
     if rc != 0 { die("mount /dev tmpfs") }
 
-    for name in ["null", "zero", "full", "random", "urandom", "tty"] {
+    for name in ["null", "zero", "full", "random", "urandom"] {
         let target = root + "/dev/" + name
         let fd = open(target, O_CREAT | O_WRONLY, 0o666)
         if fd < 0 { die("create \(target)") }
@@ -32,7 +32,11 @@ func setupDev(root: String) {
 func runChild(root: String, waitFd: Int32, cmd: [String]) -> Never {
     // Wait until the parent has put us in the cgroup
     var b: UInt8 = 0
-    guard read(waitFd, &b, 1) == 1 else {
+    var bytesRead = read(waitFd, &b, 1)
+    while bytesRead < 0 && errno == EINTR {
+        bytesRead = read(waitFd, &b, 1)
+    }
+    guard bytesRead == 1 else {
         close(waitFd)
         die("wait for parent setup")
     }

@@ -196,4 +196,7 @@ fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
     state[5] = state[5].wrapping_add(f);
     state[6] = state[6].wrapping_add(g);
     state[7] = state[7].wrapping_add(h);
+    for word in &mut w {
+        unsafe { core::ptr::write_volatile(word, 0) };
+    }
 }

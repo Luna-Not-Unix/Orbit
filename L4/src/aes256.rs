@@ -151,6 +151,7 @@ impl Xts256 {
             xor_block(block, &tweak);
             gf128_mul_x(&mut tweak);
         }
+        wipe(&mut tweak);
     }
 
     /// Decrypts a 512-byte sector in place using `sector_index` as the tweak.
@@ -165,6 +166,7 @@ impl Xts256 {
             xor_block(block, &tweak);
             gf128_mul_x(&mut tweak);
         }
+        wipe(&mut tweak);
     }
 }
 
@@ -198,9 +200,7 @@ fn gf128_mul_x(tweak: &mut [u8; 16]) {
         *byte = (*byte << 1) | carry;
         carry = next_carry;
     }
-    if carry != 0 {
-        tweak[0] ^= 0x87;
-    }
+    tweak[0] ^= 0x87 & 0u8.wrapping_sub(carry);
 }
 
 #[inline]
@@ -264,7 +264,7 @@ fn inv_shift_rows(s: &mut [u8; 16]) {
 
 #[inline]
 fn xtime(x: u8) -> u8 {
-    (x << 1) ^ (if x & 0x80 != 0 { 0x1b } else { 0x00 })
+    (x << 1) ^ (0x1b & 0u8.wrapping_sub(x >> 7))
 }
 
 #[inline]

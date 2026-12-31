@@ -156,14 +156,16 @@ fn read_master_key(uart: &Uart) -> [u8; 64] {
                     _ => valid = false,
                 }
             }
+            valid &= key.iter().any(|byte| *byte != 0) && key[..32] != key[32..];
             wipe(&mut input);
             if valid {
                 return key;
             }
+            wipe(&mut key);
         } else {
             wipe(&mut input);
         }
-        sel4::debug_println!("Invalid key. Enter exactly 128 hexadecimal characters.");
+        sel4::debug_println!("Invalid key. Enter 128 hex characters with nonzero, distinct halves.");
     }
 }
 

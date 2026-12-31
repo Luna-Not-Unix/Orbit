@@ -16,10 +16,10 @@ swift build -c release
 Run it with a root filesystem directory:
 
 ```sh
-orbit /path/to/rootfs /bin/sh
+orbit /path/to/rootfs --memory-max 209715200 --cpu-quota 50000 --cpu-period 100000 --pids-max 50 /bin/sh
 ```
 
-Host networking is opt-in with `--share-host-network`. The launcher needs permission to create cgroups and namespaces. Deployment requires an explicit destination:
+The defaults are 200 MiB of memory, half a CPU, and 50 processes. Override them with the options shown above. Host networking is opt-in with `--share-host-network`. The launcher needs permission to create cgroups and namespaces. Deployment requires an explicit destination:
 
 ```sh
 make deploy HOST=user@host DEST=/remote/orbit SDK=aarch64-swift-linux-musl
@@ -33,8 +33,8 @@ Prepare the pinned seL4 Rust dependency and build the root-task ELF:
 
 ```sh
 cd L4
-./bootstrap.sh
-./build.sh
+sh ./bootstrap.sh
+sh ./build.sh
 ```
 
 On Windows, use `bootstrap.ps1` and `build.ps1`. The dependency revision is pinned in those scripts. The build produces a root-task binary; it does not produce a bootable seL4 image or ISO.

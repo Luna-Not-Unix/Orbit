@@ -4,7 +4,7 @@ import Glibc
 import Musl
 #endif
 
-func runParent(root: String, cmd: [String], shareHostNetwork: Bool) {
+func runParent(root: String, cmd: [String], shareHostNetwork: Bool, limits: ContainerLimits) {
     guard root.hasPrefix("/"), !cmd.isEmpty else {
         fputs("orbit: rootfs must be an absolute path other than /, and command is required\n", stderr)
         exit(2)
@@ -20,9 +20,9 @@ func runParent(root: String, cmd: [String], shareHostNetwork: Bool) {
     // 1. cgroup + limits
     let cg = "/sys/fs/cgroup/orbit-\(getpid())"
     if mkdir(cg, 0o755) != 0 { die("mkdir \(cg)") }
-    guard tryWriteFile(cg + "/memory.max", "209715200"),
-          tryWriteFile(cg + "/cpu.max", "50000 100000"),
-          tryWriteFile(cg + "/pids.max", "50") else {
+    guard tryWriteFile(cg + "/memory.max", String(limits.memoryBytes)),
+          tryWriteFile(cg + "/cpu.max", "\(limits.cpuQuota) \(limits.cpuPeriod)"),
+          tryWriteFile(cg + "/pids.max", String(limits.pids)) else {
         rmdir(cg)
         die("configure cgroup limits")
     }
