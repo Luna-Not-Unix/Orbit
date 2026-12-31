@@ -4,7 +4,7 @@ Orbit currently contains two separate components. They do not exchange keys or c
 
 ## Satilite Linux container launcher
 
-`Satilite` starts a process in new mount, UTS, IPC, PID, and (by default) network namespaces. It pivots into an existing root filesystem, mounts private `/proc` and `/dev`, applies cgroup v2 limits, closes inherited file descriptors, sets `no_new_privs`, and drops Linux capabilities before executing the command.
+`Satilite` starts a process in new mount, UTS, IPC, PID, and (by default) network namespaces. It pivots into an existing root filesystem, mounts private `/proc` and `/dev`, applies cgroup v2 limits, closes inherited file descriptors, clears supplementary groups, resets inherited signal state, disables process dumps, sets `no_new_privs`, and drops Linux capabilities before executing the command. Linux release builds and CLI argument validation run in GitHub Actions.
 
 Build the launcher with Swift 6.4.4 on Linux:
 
@@ -40,3 +40,5 @@ sh ./build.sh
 On Windows, use `bootstrap.ps1` and `build.ps1`. The dependency revision is pinned in those scripts. The build produces a root-task binary; it does not produce a bootable seL4 image or ISO.
 
 The policy manager stores and reads policy records. Orbit does not yet load application binaries, verify their hashes against these records at execution, enforce syscall policy, or pass keys between seL4 and Linux. The boot coordination described in [BootFlow.md](BootFlow.md) is a design plan, not implemented behavior.
+
+Satilite is also not a complete production container runtime: it does not configure seccomp, user namespaces, a read-only root filesystem, or a service supervisor that forwards signals and reaps child processes. Its namespace and cgroup setup requires host privileges and compatible cgroup v2 delegation. Validate the host kernel, root filesystem, and privilege model before deploying it with untrusted workloads.

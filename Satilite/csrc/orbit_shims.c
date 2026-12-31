@@ -6,6 +6,8 @@
 #include <sys/syscall.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
+#include <grp.h>
+#include <signal.h>
 
 #ifndef PR_CAPBSET_READ
 #define PR_CAPBSET_READ 23
@@ -59,4 +61,21 @@ int orbit_close_extra_fds(void) {
         if (close(fd) != 0 && errno != EBADF) return -1;
     }
     return 0;
+}
+
+int orbit_clear_supplementary_groups(void) {
+    return setgroups(0, NULL);
+}
+
+int orbit_lock_process(void) {
+    sigset_t empty;
+    if (sigemptyset(&empty) != 0 || sigprocmask(SIG_SETMASK, &empty, NULL) != 0) return -1;
+    struct sigaction action = {0};
+    action.sa_handler = SIG_DFL;
+    if (sigemptyset(&action.sa_mask) != 0) return -1;
+    for (int sig = 1; sig < NSIG; sig++) {
+        if (sig == SIGKILL || sig == SIGSTOP) continue;
+        if (sigaction(sig, &action, NULL) != 0 && errno != EINVAL) return -1;
+    }
+    return prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
 }

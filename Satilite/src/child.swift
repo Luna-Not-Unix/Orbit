@@ -71,8 +71,10 @@ func runChild(root: String, waitFd: Int32, cmd: [String]) -> Never {
     if rmdir("/.old") != 0 { die("rmdir .old") }
 
     // 6. Remove powers last, since everything above needs them
+    if orbit_clear_supplementary_groups() != 0 { die("clear supplementary groups") }
     if orbit_set_no_new_privs() != 0 { die("no_new_privs") }
     if orbit_drop_all_caps() != 0 { die("drop caps") }
+    if orbit_lock_process() != 0 { die("reset signal state and disable dumps") }
 
     execve(cmd[0], cstrings(cmd), cleanEnv())
     die("exec \(cmd[0])")

@@ -4,7 +4,7 @@
 
 LunaOS's target architecture has one seL4 kernel. `L4` is Orbit's current root-task prototype for that kernel; it is not a second kernel or an ORBIT service supervisor. `Satilite` is a separate Linux container launcher and is not part of LunaOS's native seL4 host path. Keep those roles separate when composing the system.
 
-The current L4 policy manager stores and checks records from a serial UI. It does not load an executable, enforce a syscall policy, or exchange a key with Linux. Its disk access and UI are coupled to the root task, so this package cannot yet be delegated as a least-authority LunaOS service.
+The current L4 policy manager stores and checks records from a serial UI. It does not load an executable, enforce a syscall policy, or exchange a key with Linux. Its disk access and UI are coupled to the root task, so this package cannot yet be delegated as a least-authority LunaOS service. Satilite is separately a Linux namespace launcher; it is not currently integrated with the seL4 capability graph and does not provide user namespaces, seccomp, or a supervisor for signal forwarding and child reaping.
 
 ## Reproducible checkout layout
 
