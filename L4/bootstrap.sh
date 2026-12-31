@@ -2,7 +2,7 @@
 set -eu
 
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-dependency_path="$repo_root/rust-sel4"
+dependency_path="$repo_root/../rust-sel4"
 revision=f631577eb7def6fe6fb57fcaf7b8fd61bf144fcc
 
 if [ -e "$dependency_path" ]; then

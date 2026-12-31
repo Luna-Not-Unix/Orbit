@@ -1,6 +1,6 @@
 $ErrorActionPreference = "Stop"
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
-$dependencyPath = Join-Path $repoRoot "rust-sel4"
+$dependencyPath = Join-Path (Split-Path $repoRoot -Parent) "rust-sel4"
 $revision = "f631577eb7def6fe6fb57fcaf7b8fd61bf144fcc"
 
 if (Test-Path $dependencyPath) {
