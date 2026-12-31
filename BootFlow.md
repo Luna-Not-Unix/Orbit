@@ -1,12 +1,30 @@
-# Boot-flow proposal (not implemented)
+# Planned LunaOS boot flow
 
-Orbit does not currently implement the dual-branch boot and key handoff shown below. LunaOS's native target architecture uses one seL4 kernel; this diagram is retained only as an unimplemented proposal.
+The diagram below describes the intended design. Orbit does not currently implement these boot handoffs, key exchange, signature verification, Linux launch coordination, or syscall enforcement.
 
 ```mermaid
 flowchart TD
-    PowerOn["Power on"] --> Firmware["Firmware / bootloader"]
-    Firmware --> LunaCore["LunaCore / seL4"]
-    LunaCore -. planned authenticated boot .-> Services["Isolated native services"]
-    LunaCore -. optional future guest only .-> LinuxGuest["Linux guest"]
-    LinuxGuest -. optional .-> Satilite["Satilite Linux container launcher"]
+    Start["Power on"] --> GRUB["GRUB"]
+    GRUB --> LC["LunaCore / seL4"]
+    GRUB --> LX["Linux"]
+
+    subgraph LunaCore["Planned LunaCore flow"]
+        LC --> SeL4["Start seL4"]
+        SeL4 --> Decrypt["Unlock disk"]
+        Decrypt --> SignKey["Authenticate and transfer key"]
+        SignKey --> StartOrbit["Start Orbit services"]
+        StartOrbit --> Verify["Verify Linux components"]
+    end
+
+    subgraph Linux["Planned Linux flow"]
+        LX --> WaitKey["Receive authenticated key"]
+        WaitKey --> LXDecrypt["Unlock disk"]
+        LXDecrypt --> LoadKernel["Load Linux kernel"]
+        LoadKernel --> OrbitED["Start OrbitED"]
+        OrbitED --> SystemD["Start system services"]
+    end
+
+    SignKey -. future IPC .-> WaitKey
+    StartOrbit -. future coordination .-> OrbitED
+    Verify -. future verification .-> SystemD
 ```

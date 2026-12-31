@@ -1,0 +1,20 @@
+[unstable]
+unstable-options = true
+
+[build]
+rustflags = ["-Zunstable-options"]
+
+[env]
+RUST_TARGET_PATH = { value = "../toolchain/targets", relative = true }
+
+[target."cfg(any(target_os = \"none\", target_env = \"musl\"))"]
+linker = "rust-lld"
+
+[target.riscv64gc-unknown-linux-musl]
+rustflags = ["-Ctarget-feature=+crt-static"]
+
+[target.riscv32gc-unknown-linux-musl]
+rustflags = ["-Ctarget-feature=+crt-static"]
+
+[target.x86_64-unknown-none]
+rustflags = ["-Crelocation-model=static", "-Crelro-level=off"]
