@@ -72,7 +72,11 @@ func runParent(root: String, cmd: [String], shareHostNetwork: Bool, limits: Cont
         die("write cgroup.procs")
     }
     var go: UInt8 = 1
-    if write(fds[1], &go, 1) != 1 {
+    var bytesWritten = write(fds[1], &go, 1)
+    while bytesWritten < 0 && errno == EINTR {
+        bytesWritten = write(fds[1], &go, 1)
+    }
+    if bytesWritten != 1 {
         close(fds[1])
         kill(pid, SIGKILL)
         var failedStatus: Int32 = 0
