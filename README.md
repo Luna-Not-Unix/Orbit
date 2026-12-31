@@ -6,11 +6,11 @@ Orbit currently contains two separate components. They do not exchange keys or c
 
 `Satilite` starts a process in new mount, UTS, IPC, PID, and (by default) network namespaces. It pivots into an existing root filesystem, mounts private `/proc` and `/dev`, applies cgroup v2 limits, closes inherited file descriptors, clears supplementary groups, resets inherited signal state, disables process dumps, sets `no_new_privs`, and drops Linux capabilities before executing the command. Linux release builds and CLI argument validation run in GitHub Actions.
 
-Build the launcher with Swift 6.4.4 on Linux:
+Build the launcher with Rust on Linux:
 
 ```sh
 cd Satilite
-swift build -c release
+cargo build --release --locked
 ```
 
 Run it with a root filesystem directory:
@@ -19,11 +19,14 @@ Run it with a root filesystem directory:
 orbit /path/to/rootfs --memory-max 209715200 --cpu-quota 50000 --cpu-period 100000 --pids-max 50 /bin/sh
 ```
 
-The defaults are 200 MiB of memory, half a CPU, and 50 processes. Override them with the options shown above. Host networking is opt-in with `--share-host-network`. The launcher needs permission to create cgroups and namespaces. Deployment requires an explicit destination:
+The defaults are 200 MiB of memory, half a CPU, and 50 processes. Override them with the options shown above. Host networking is opt-in with `--share-host-network`. The launcher needs permission to create cgroups and namespaces. Deploy the cross-compiled `aarch64` binary to the Pi with:
 
 ```sh
-make deploy HOST=user@host DEST=/remote/orbit SDK=aarch64-swift-linux-musl
+rustup target add aarch64-unknown-linux-musl
+make deploy
 ```
+
+`HOST` defaults to `bhuvan@raspi.local` and `DEST` to `~/LunaProject/Orbit`; override them or `TARGET` on the command line if needed.
 
 ## L4 seL4 policy manager
 

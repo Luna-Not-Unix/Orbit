@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-bin="$(swift build -c release --show-bin-path)/orbit"
+cd "$(dirname "$0")/.."
+cargo build --release --locked --quiet
+bin="target/release/orbit"
 test -x "$bin"
 
 expect_usage_error() {
