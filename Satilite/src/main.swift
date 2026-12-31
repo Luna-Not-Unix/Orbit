@@ -30,8 +30,15 @@ let args = CommandLine.arguments
 if args.count >= 5, args[1] == "--child" {
     runChild(root: args[2], waitFd: Int32(args[3])!, cmd: Array(args[4...]))
 } else if args.count >= 3 {
-    runParent(root: args[1], cmd: Array(args[2...]))
+    var cmd = Array(args.dropFirst(2))
+    let shareHostNetwork = cmd.first == "--share-host-network"
+    if shareHostNetwork { cmd.removeFirst() }
+    guard !cmd.isEmpty else {
+        fputs("usage: orbit <rootfs> [--share-host-network] <command> [args...]\n", stderr)
+        exit(2)
+    }
+    runParent(root: args[1], cmd: Array(cmd), shareHostNetwork: shareHostNetwork)
 } else {
-    print("usage: orbit <rootfs> <command> [args...]")
+    print("usage: orbit <rootfs> [--share-host-network] <command> [args...]")
     exit(2)
 }

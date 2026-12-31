@@ -9,7 +9,6 @@ use core::ptr;
 
 use crate::policy;
 use crate::read;
-use crate::sha256;
 
 const UART_DR_OFFSET: usize = 0x000;
 const UART_FR_OFFSET: usize = 0x018;
@@ -21,6 +20,14 @@ const MAX_SYSCALLS_INPUT: usize = 64;
 
 struct Uart {
     base: usize,
+}
+
+struct MasterKey([u8; 64]);
+
+impl Drop for MasterKey {
+    fn drop(&mut self) {
+        wipe(&mut self.0);
+    }
 }
 
 impl Uart {
@@ -81,9 +88,10 @@ impl Uart {
 }
 
 /// Runs the interactive policy manager TUI forever.
-pub fn run(uart_vaddr: usize, key: &[u8; 64]) -> ! {
+pub fn run(uart_vaddr: usize) -> ! {
     let uart = Uart { base: uart_vaddr };
     let mut line = [0u8; MAX_INPUT];
+    let key = MasterKey(read_master_key(&uart));
 
     sel4::debug_println!();
     sel4::debug_println!("========================================");
@@ -99,9 +107,9 @@ pub fn run(uart_vaddr: usize, key: &[u8; 64]) -> ! {
 
         let choice = uart.read_line("> ", &mut line);
         match choice {
-            "1" => handle_write(&uart, key),
-            "2" => handle_read(&uart, key),
-            "3" => handle_check(&uart, key),
+            "1" => handle_write(&uart, &key.0),
+            "2" => handle_read(&uart, &key.0),
+            "3" => handle_check(&uart, &key.0),
             "4" => {
                 let sectors = read::sector_count();
                 sel4::debug_println!(
@@ -117,17 +125,61 @@ pub fn run(uart_vaddr: usize, key: &[u8; 64]) -> ! {
     }
 }
 
-/// Parses a 64-character hex string (with optional `0x` prefix) into a 32-byte SHA-256 digest.
+fn read_master_key(uart: &Uart) -> [u8; 64] {
+    let mut input = [0u8; 128];
+    loop {
+        sel4::debug_print!("Master key (128 hex characters, input hidden): ");
+        let mut len = 0usize;
+        let mut overflow = false;
+        loop {
+            let b = uart.get_byte_blocking();
+            match b {
+                b'\r' | b'\n' => {
+                    sel4::debug_println!();
+                    break;
+                }
+                0x08 | 0x7f if len > 0 => len -= 1,
+                b'0'..=b'9' | b'a'..=b'f' | b'A'..=b'F' if len < input.len() => {
+                    input[len] = b;
+                    len += 1;
+                }
+                b'0'..=b'9' | b'a'..=b'f' | b'A'..=b'F' => overflow = true,
+                _ => {}
+            }
+        }
+        if len == input.len() && !overflow {
+            let mut key = [0u8; 64];
+            let mut valid = true;
+            for i in 0..64 {
+                match (hex_val(input[i * 2]), hex_val(input[i * 2 + 1])) {
+                    (Some(hi), Some(lo)) => key[i] = (hi << 4) | lo,
+                    _ => valid = false,
+                }
+            }
+            wipe(&mut input);
+            if valid {
+                return key;
+            }
+        } else {
+            wipe(&mut input);
+        }
+        sel4::debug_println!("Invalid key. Enter exactly 128 hexadecimal characters.");
+    }
+}
+
+fn wipe(bytes: &mut [u8]) {
+    for byte in bytes {
+        unsafe { ptr::write_volatile(byte, 0) };
+    }
+}
+
+/// Parses a 64-character hex string into a 32-byte SHA-256 digest.
 fn parse_hex_sha256(input: &str) -> Option<[u8; policy::HASH_LEN]> {
-    let hex = input
-        .strip_prefix("0x")
-        .or_else(|| input.strip_prefix("0X"))
-        .unwrap_or(input);
-    if hex.len() != policy::HASH_LEN * 2 {
+    if input.len() != policy::HASH_LEN * 2 {
         return None;
     }
 
-    let bytes = hex.as_bytes();
+    let bytes = input.as_bytes();
     let mut out = [0u8; policy::HASH_LEN];
     for i in 0..policy::HASH_LEN {
         let hi = hex_val(bytes[i * 2])?;
@@ -147,29 +199,18 @@ fn hex_val(b: u8) -> Option<u8> {
     }
 }
 
-/// Prompts for either an app name (hashed with SHA-256) or a raw 64-char hex SHA-256 digest.
-fn read_app_hash<'a>(
-    uart: &Uart,
-    buf: &'a mut [u8; MAX_INPUT],
-) -> Option<(&'a str, [u8; policy::HASH_LEN])> {
-    let input = uart.read_line("App name or 64-char hex SHA-256: ", buf);
-    if input.is_empty() {
-        sel4::debug_println!("Cancelled: input cannot be empty.");
+fn read_app_hash(uart: &Uart, buf: &mut [u8; MAX_INPUT]) -> Option<[u8; policy::HASH_LEN]> {
+    let input = uart.read_line("Executable SHA-256 (64 hex characters): ", buf);
+    let Some(hash) = parse_hex_sha256(input) else {
+        sel4::debug_println!("Invalid digest. Enter exactly 64 hexadecimal characters.");
         return None;
-    }
-
-    if let Some(hash) = parse_hex_sha256(input) {
-        sel4::debug_println!("Using provided binary SHA-256.");
-        Some((input, hash))
-    } else {
-        let hash = sha256::digest(input.as_bytes());
-        Some((input, hash))
-    }
+    };
+    Some(hash)
 }
 
 fn handle_write(uart: &Uart, key: &[u8; 64]) {
     let mut app_buf = [0u8; MAX_INPUT];
-    let Some((label, app_hash)) = read_app_hash(uart, &mut app_buf) else {
+    let Some(app_hash) = read_app_hash(uart, &mut app_buf) else {
         return;
     };
 
@@ -208,8 +249,7 @@ fn handle_write(uart: &Uart, key: &[u8; 64]) {
     match policy::write_by_hash(&app_hash, &syscalls[..count], key) {
         Ok(sector) => {
             sel4::debug_println!(
-                "Saved encrypted policy for '{}' at sector {} ({} syscalls).",
-                label,
+                "Saved encrypted policy at sector {} ({} syscalls).",
                 sector,
                 count
             );
@@ -221,13 +261,13 @@ fn handle_write(uart: &Uart, key: &[u8; 64]) {
 
 fn handle_read(uart: &Uart, key: &[u8; 64]) {
     let mut app_buf = [0u8; MAX_INPUT];
-    let Some((label, app_hash)) = read_app_hash(uart, &mut app_buf) else {
+    let Some(app_hash) = read_app_hash(uart, &mut app_buf) else {
         return;
     };
 
     match policy::find_by_hash(&app_hash, key) {
         Some((sector, loaded)) => {
-            sel4::debug_println!("Found policy for '{}' at sector {}.", label, sector);
+            sel4::debug_println!("Found policy at sector {}.", sector);
             sel4::debug_print!("SHA-256: ");
             for b in &loaded.sha256 {
                 sel4::debug_print!("{:02x}", b);
@@ -246,13 +286,13 @@ fn handle_read(uart: &Uart, key: &[u8; 64]) {
             }
             sel4::debug_println!();
         }
-        None => sel4::debug_println!("No policy found for '{}'.", label),
+        None => sel4::debug_println!("No policy found for that executable hash."),
     }
 }
 
 fn handle_check(uart: &Uart, key: &[u8; 64]) {
     let mut app_buf = [0u8; MAX_INPUT];
-    let Some((label, app_hash)) = read_app_hash(uart, &mut app_buf) else {
+    let Some(app_hash) = read_app_hash(uart, &mut app_buf) else {
         return;
     };
 
@@ -266,11 +306,11 @@ fn handle_check(uart: &Uart, key: &[u8; 64]) {
     match policy::read_by_hash(&app_hash, key) {
         Some(loaded) => {
             if loaded.is_syscall_allowed(nr) {
-                sel4::debug_println!("ALLOWED: '{}' may call syscall {}.", label, nr);
+                sel4::debug_println!("ALLOWED: executable hash permits syscall {}.", nr);
             } else {
-                sel4::debug_println!("DENIED: '{}' may NOT call syscall {}.", label, nr);
+                sel4::debug_println!("DENIED: executable hash denies syscall {}.", nr);
             }
         }
-        None => sel4::debug_println!("No policy found for '{}'.", label),
+        None => sel4::debug_println!("No policy found for that executable hash."),
     }
 }

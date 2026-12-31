@@ -39,7 +39,7 @@ impl Sha256 {
 
     /// Feeds bytes into the hasher. Safe to call repeatedly with 512-byte sectors.
     pub fn update(&mut self, mut data: &[u8]) {
-        self.total_len += data.len() as u64;
+        self.total_len = self.total_len.wrapping_add(data.len() as u64);
 
         if self.buf_len > 0 {
             let take = (64 - self.buf_len).min(data.len());
@@ -101,6 +101,53 @@ pub fn digest(data: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(data);
     hasher.finalize()
+}
+
+/// Computes HMAC-SHA-256 without allocation.
+pub fn hmac(key: &[u8], data: &[u8]) -> [u8; 32] {
+    let mut normalized = [0u8; 64];
+    if key.len() > normalized.len() {
+        normalized[..32].copy_from_slice(&digest(key));
+    } else {
+        normalized[..key.len()].copy_from_slice(key);
+    }
+    let mut inner_pad = [0x36u8; 64];
+    let mut outer_pad = [0x5cu8; 64];
+    for i in 0..64 {
+        inner_pad[i] ^= normalized[i];
+        outer_pad[i] ^= normalized[i];
+    }
+    let mut inner = Sha256::new();
+    inner.update(&inner_pad);
+    inner.update(data);
+    let inner_hash = inner.finalize();
+    let mut outer = Sha256::new();
+    outer.update(&outer_pad);
+    outer.update(&inner_hash);
+    let result = outer.finalize();
+    wipe(&mut normalized);
+    wipe(&mut inner_pad);
+    wipe(&mut outer_pad);
+    let mut inner_hash = inner_hash;
+    wipe(&mut inner_hash);
+    result
+}
+
+impl Drop for Sha256 {
+    fn drop(&mut self) {
+        for word in &mut self.state {
+            unsafe { core::ptr::write_volatile(word, 0) };
+        }
+        wipe(&mut self.buf);
+        self.buf_len = 0;
+        self.total_len = 0;
+    }
+}
+
+fn wipe(bytes: &mut [u8]) {
+    for byte in bytes {
+        unsafe { core::ptr::write_volatile(byte, 0) };
+    }
 }
 
 fn compress(state: &mut [u32; 8], block: &[u8; 64]) {

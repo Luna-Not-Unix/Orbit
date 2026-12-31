@@ -30,7 +30,10 @@ func setupDev(root: String) {
 func runChild(root: String, waitFd: Int32, cmd: [String]) -> Never {
     // Wait until the parent has put us in the cgroup
     var b: UInt8 = 0
-    _ = read(waitFd, &b, 1)
+    guard read(waitFd, &b, 1) == 1 else {
+        close(waitFd)
+        die("wait for parent setup")
+    }
     close(waitFd)
 
     // Flag values written out in case musl doesn't expose the names

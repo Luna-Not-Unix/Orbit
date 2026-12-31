@@ -78,10 +78,7 @@ fn main(bootinfo: &sel4::BootInfoPtr) -> ! {
         read::sector_count() / 2048
     );
 
-    // 64-byte XTS-AES-256 key (replace with your real key provisioning later).
-    let key: [u8; 64] = core::array::from_fn(|i| i as u8);
-
-    tui::run(uart_vaddr, &key);
+    tui::run(uart_vaddr);
 }
 
 fn map_mmio_pages(

@@ -6,8 +6,9 @@
 //! Per-binary policy stored in a single 512-byte encrypted disk sector.
 //!
 //! Layout:
-//! - Bytes `0..32`   (256 bits): SHA-256 digest of the app binary.
-//! - Bytes `32..512` (3,840 bits): Syscall allowlist bitmask (`1` = allowed, `0` = denied).
+//! - Bytes `0..32`: SHA-256 digest of the app binary.
+//! - Bytes `32..480`: Syscall allowlist bitmask (`1` = allowed, `0` = denied).
+//! - Bytes `480..512`: HMAC-SHA-256 tag bound to the sector index.
 //!
 //! Sectors are indexed directly by `SHA-256(app)` using open addressing (linear probing),
 //! so lookups typically take **1 disk read** (O(1)) across all 131,072 sectors.
@@ -15,17 +16,21 @@
 use crate::aes256::Xts256;
 use crate::decrypt;
 use crate::read;
+use crate::sha256;
 
 pub const SECTOR_SIZE: usize = 512;
 pub const HASH_LEN: usize = 32;
 pub const BITMAP_OFFSET: usize = HASH_LEN;
-pub const BITMAP_LEN: usize = SECTOR_SIZE - BITMAP_OFFSET; // 480 bytes
-pub const MAX_SYSCALL: usize = BITMAP_LEN * 8; // 3,840 syscalls (0..3840)
+pub const TAG_LEN: usize = 32;
+pub const BITMAP_LEN: usize = SECTOR_SIZE - HASH_LEN - TAG_LEN;
+pub const MAX_SYSCALL: usize = BITMAP_LEN * 8;
+const TAG_OFFSET: usize = HASH_LEN + BITMAP_LEN;
 
 #[derive(Clone, Copy)]
 pub struct AppPolicy {
     pub sha256: [u8; HASH_LEN],
     allowed_syscalls: [u8; BITMAP_LEN],
+    tag: [u8; TAG_LEN],
 }
 
 impl AppPolicy {
@@ -34,6 +39,7 @@ impl AppPolicy {
         Self {
             sha256,
             allowed_syscalls: [0u8; BITMAP_LEN],
+            tag: [0u8; TAG_LEN],
         }
     }
 
@@ -67,10 +73,11 @@ impl AppPolicy {
     }
 
     /// Serializes the policy into a raw 512-byte sector buffer.
-    pub fn to_sector(&self) -> [u8; SECTOR_SIZE] {
+    fn to_sector(&self) -> [u8; SECTOR_SIZE] {
         let mut buf = [0u8; SECTOR_SIZE];
         buf[..HASH_LEN].copy_from_slice(&self.sha256);
-        buf[BITMAP_OFFSET..].copy_from_slice(&self.allowed_syscalls);
+        buf[BITMAP_OFFSET..TAG_OFFSET].copy_from_slice(&self.allowed_syscalls);
+        buf[TAG_OFFSET..].copy_from_slice(&self.tag);
         buf
     }
 
@@ -79,23 +86,53 @@ impl AppPolicy {
         let mut sha256 = [0u8; HASH_LEN];
         let mut allowed_syscalls = [0u8; BITMAP_LEN];
         sha256.copy_from_slice(&sector[..HASH_LEN]);
-        allowed_syscalls.copy_from_slice(&sector[BITMAP_OFFSET..]);
+        allowed_syscalls.copy_from_slice(&sector[BITMAP_OFFSET..TAG_OFFSET]);
+        let mut tag = [0u8; TAG_LEN];
+        tag.copy_from_slice(&sector[TAG_OFFSET..]);
         Self {
             sha256,
             allowed_syscalls,
+            tag,
         }
+    }
+
+    fn authenticated_sector(&self, sector_index: usize, key: &[u8; 64]) -> [u8; SECTOR_SIZE] {
+        let mut buf = self.to_sector();
+        buf[TAG_OFFSET..].fill(0);
+        let mut authenticated = [0u8; 8 + TAG_OFFSET];
+        authenticated[..8].copy_from_slice(&(sector_index as u64).to_le_bytes());
+        authenticated[8..].copy_from_slice(&buf[..TAG_OFFSET]);
+        let mut derive = sha256::Sha256::new();
+        derive.update(b"Orbit policy HMAC key v1");
+        derive.update(key);
+        let mut mac_key = derive.finalize();
+        buf[TAG_OFFSET..].copy_from_slice(&sha256::hmac(&mac_key, &authenticated));
+        for byte in &mut mac_key {
+            unsafe { core::ptr::write_volatile(byte, 0) };
+        }
+        buf
+    }
+
+    fn has_valid_tag(&self, sector_index: usize, key: &[u8; 64]) -> bool {
+        let expected = self.authenticated_sector(sector_index, key);
+        let mut diff = 0u8;
+        for i in 0..TAG_LEN {
+            diff |= expected[TAG_OFFSET + i] ^ self.tag[i];
+        }
+        diff == 0
     }
 
     /// Encrypts the policy with XTS-AES-256 and writes it to `sector_index`.
     pub fn save_encrypted(&self, sector_index: usize, key: &[u8; 64]) {
-        let raw = self.to_sector();
+        let raw = self.authenticated_sector(sector_index, key);
         decrypt::encrypt_sector(sector_index, key, &raw);
     }
 
     /// Reads and decrypts the policy at `sector_index` into memory (disk stays encrypted).
-    pub fn load_encrypted(sector_index: usize, key: &[u8; 64]) -> Self {
+    pub fn load_encrypted(sector_index: usize, key: &[u8; 64]) -> Option<Self> {
         let raw = decrypt::decrypt_sector(sector_index, key);
-        Self::from_sector(&raw)
+        let policy = Self::from_sector(&raw);
+        policy.has_valid_tag(sector_index, key).then_some(policy)
     }
 }
 
@@ -136,7 +173,7 @@ pub fn find_by_hash(sha256: &[u8; HASH_LEN], key: &[u8; 64]) -> Option<(usize, A
 
         xts.decrypt_sector(sector_index as u64, &mut raw);
         let policy = AppPolicy::from_sector(&raw);
-        if policy.verify_hash(sha256) {
+        if policy.has_valid_tag(sector_index, key) && policy.verify_hash(sha256) {
             return Some((sector_index, policy));
         }
     }
@@ -166,7 +203,7 @@ pub fn store_by_hash(policy: &AppPolicy, key: &[u8; 64]) -> Result<usize, &'stat
         let mut raw = read::read_sector(sector_index);
 
         if is_empty_sector(&raw) {
-            let mut buf = policy.to_sector();
+            let mut buf = policy.authenticated_sector(sector_index, key);
             xts.encrypt_sector(sector_index as u64, &mut buf);
             read::write_sector(sector_index, &buf);
             return Ok(sector_index);
@@ -174,8 +211,8 @@ pub fn store_by_hash(policy: &AppPolicy, key: &[u8; 64]) -> Result<usize, &'stat
 
         xts.decrypt_sector(sector_index as u64, &mut raw);
         let existing = AppPolicy::from_sector(&raw);
-        if existing.verify_hash(&policy.sha256) {
-            let mut buf = policy.to_sector();
+        if existing.has_valid_tag(sector_index, key) && existing.verify_hash(&policy.sha256) {
+            let mut buf = policy.authenticated_sector(sector_index, key);
             xts.encrypt_sector(sector_index as u64, &mut buf);
             read::write_sector(sector_index, &buf);
             return Ok(sector_index);

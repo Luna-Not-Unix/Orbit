@@ -46,8 +46,6 @@ const INV_SBOX: [u8; 256] = [
 
 const RCON: [u8; 7] = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40];
 
-const BHUVAN: [u8; 8] = [166, 123, 92, 166, 192, 21, 34, 21];
-
 /// Standard AES-256 block cipher (14 rounds, 16-byte blocks).
 pub struct Aes256 {
     round_keys: [[u8; 16]; 15],
@@ -81,7 +79,7 @@ impl Aes256 {
                 ];
             }
             for j in 0..4 {
-                w[i + j] = w[i - 32 + j] ^ temp[j] ^ BHUVAN[j];
+                w[i + j] = w[i - 32 + j] ^ temp[j];
             }
             i += 4;
         }
@@ -90,6 +88,7 @@ impl Aes256 {
         for r in 0..15 {
             round_keys[r].copy_from_slice(&w[r * 16..(r + 1) * 16]);
         }
+        wipe(&mut w);
         Self { round_keys }
     }
 
@@ -133,10 +132,11 @@ impl Xts256 {
         let mut k2 = [0u8; 32];
         k1.copy_from_slice(&key[..32]);
         k2.copy_from_slice(&key[32..]);
-        Self {
-            cipher_data: Aes256::new(&k1),
-            cipher_tweak: Aes256::new(&k2),
-        }
+        let cipher_data = Aes256::new(&k1);
+        let cipher_tweak = Aes256::new(&k2);
+        wipe(&mut k1);
+        wipe(&mut k2);
+        Self { cipher_data, cipher_tweak }
     }
 
     /// Encrypts a 512-byte sector in place using `sector_index` as the tweak.
@@ -165,6 +165,20 @@ impl Xts256 {
             xor_block(block, &tweak);
             gf128_mul_x(&mut tweak);
         }
+    }
+}
+
+impl Drop for Aes256 {
+    fn drop(&mut self) {
+        for round in &mut self.round_keys {
+            wipe(round);
+        }
+    }
+}
+
+fn wipe(bytes: &mut [u8]) {
+    for byte in bytes {
+        unsafe { core::ptr::write_volatile(byte, 0) };
     }
 }
 
@@ -254,34 +268,25 @@ fn xtime(x: u8) -> u8 {
 }
 
 #[inline]
-fn gf_mul(mut a: u8, mut b: u8) -> u8 {
-    let mut res = 0u8;
-    for _ in 0..8 {
-        if b & 1 != 0 {
-            res ^= a;
-        }
-        a = xtime(a);
-        b >>= 1;
-    }
-    res
-}
-
 fn mix_columns(s: &mut [u8; 16]) {
     for col in s.chunks_exact_mut(4) {
         let (a0, a1, a2, a3) = (col[0], col[1], col[2], col[3]);
-        col[0] = gf_mul(a0, 2) ^ gf_mul(a1, 3) ^ a2 ^ a3;
-        col[1] = a0 ^ gf_mul(a1, 2) ^ gf_mul(a2, 3) ^ a3;
-        col[2] = a0 ^ a1 ^ gf_mul(a2, 2) ^ gf_mul(a3, 3);
-        col[3] = gf_mul(a0, 3) ^ a1 ^ a2 ^ gf_mul(a3, 2);
+        let total = a0 ^ a1 ^ a2 ^ a3;
+        col[0] = a0 ^ total ^ xtime(a0 ^ a1);
+        col[1] = a1 ^ total ^ xtime(a1 ^ a2);
+        col[2] = a2 ^ total ^ xtime(a2 ^ a3);
+        col[3] = a3 ^ total ^ xtime(a3 ^ a0);
     }
 }
 
 fn inv_mix_columns(s: &mut [u8; 16]) {
     for col in s.chunks_exact_mut(4) {
-        let (a0, a1, a2, a3) = (col[0], col[1], col[2], col[3]);
-        col[0] = gf_mul(a0, 14) ^ gf_mul(a1, 11) ^ gf_mul(a2, 13) ^ gf_mul(a3, 9);
-        col[1] = gf_mul(a0, 9) ^ gf_mul(a1, 14) ^ gf_mul(a2, 11) ^ gf_mul(a3, 13);
-        col[2] = gf_mul(a0, 13) ^ gf_mul(a1, 9) ^ gf_mul(a2, 14) ^ gf_mul(a3, 11);
-        col[3] = gf_mul(a0, 11) ^ gf_mul(a1, 13) ^ gf_mul(a2, 9) ^ gf_mul(a3, 14);
+        let u = xtime(xtime(col[0] ^ col[2]));
+        let v = xtime(xtime(col[1] ^ col[3]));
+        col[0] ^= u;
+        col[1] ^= v;
+        col[2] ^= u;
+        col[3] ^= v;
     }
+    mix_columns(s);
 }
