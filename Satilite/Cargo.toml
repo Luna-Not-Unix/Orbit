@@ -1,0 +1,15 @@
+[package]
+name = "orbit"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+description = "Linux namespace container launcher for Orbit"
+publish = false
+
+[dependencies]
+libc = "=0.2.186"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
