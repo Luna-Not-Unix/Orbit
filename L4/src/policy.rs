@@ -10,8 +10,7 @@
 //! - Bytes `32..480`: Syscall allowlist bitmask (`1` = allowed, `0` = denied).
 //! - Bytes `480..512`: HMAC-SHA-256 tag bound to the sector index.
 //!
-//! Sectors are indexed directly by `SHA-256(app)` using open addressing (linear probing),
-//! so lookups typically take **1 disk read** (O(1)) across all 131,072 sectors.
+//! Sectors are indexed by `SHA-256(app)` using open addressing (linear probing).
 
 use crate::aes256::Xts256;
 use crate::decrypt;
@@ -173,7 +172,7 @@ pub fn find_by_hash(sha256: &[u8; HASH_LEN], key: &[u8; 64]) -> Option<(usize, A
 
         xts.decrypt_sector(sector_index as u64, &mut raw);
         let policy = AppPolicy::from_sector(&raw);
-        if policy.has_valid_tag(sector_index, key) && policy.verify_hash(sha256) {
+        if policy.verify_hash(sha256) && policy.has_valid_tag(sector_index, key) {
             return Some((sector_index, policy));
         }
     }
@@ -211,7 +210,7 @@ pub fn store_by_hash(policy: &AppPolicy, key: &[u8; 64]) -> Result<usize, &'stat
 
         xts.decrypt_sector(sector_index as u64, &mut raw);
         let existing = AppPolicy::from_sector(&raw);
-        if existing.has_valid_tag(sector_index, key) && existing.verify_hash(&policy.sha256) {
+        if existing.verify_hash(&policy.sha256) && existing.has_valid_tag(sector_index, key) {
             let mut buf = policy.authenticated_sector(sector_index, key);
             xts.encrypt_sector(sector_index as u64, &mut buf);
             read::write_sector(sector_index, &buf);

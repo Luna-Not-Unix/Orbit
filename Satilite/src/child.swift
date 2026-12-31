@@ -9,9 +9,11 @@ import COrbitShims
 func setupDev(root: String) {
     let msBind: UInt = 4096
     let msNoSuid: UInt = 2
+    let msNoDev: UInt = 4
+    let msNoExec: UInt = 8
 
     let rc = "mode=755,size=64k".withCString { data in
-        mount("tmpfs", root + "/dev", "tmpfs", msNoSuid, data)
+        mount("tmpfs", root + "/dev", "tmpfs", msNoSuid | msNoDev | msNoExec, data)
     }
     if rc != 0 { die("mount /dev tmpfs") }
 
@@ -35,6 +37,7 @@ func runChild(root: String, waitFd: Int32, cmd: [String]) -> Never {
         die("wait for parent setup")
     }
     close(waitFd)
+    if orbit_close_extra_fds() != 0 { die("close inherited file descriptors") }
 
     // Flag values written out in case musl doesn't expose the names
     let msBind: UInt = 4096
@@ -46,10 +49,10 @@ func runChild(root: String, waitFd: Int32, cmd: [String]) -> Never {
     if mount(nil, "/", nil, msRec | msPrivate, nil) != 0 { die("mount private") }
 
     // 2. pivot_root needs the new root to be a mount point
-    if mount(root, root, nil, msBind | msRec, nil) != 0 { die("bind root") }
+    if mount(root, root, nil, msBind, nil) != 0 { die("bind root") }
 
     // 3. /proc and /dev, while the host's /dev is still visible
-    if mount("proc", root + "/proc", "proc", 0, nil) != 0 { die("mount proc") }
+    if mount("proc", root + "/proc", "proc", 2 | 4 | 8, nil) != 0 { die("mount proc") }
     setupDev(root: root)
 
     // 4. Hostname
@@ -57,7 +60,7 @@ func runChild(root: String, waitFd: Int32, cmd: [String]) -> Never {
 
     // 5. Swap the root, then throw the old one away
     let oldRoot = root + "/.old"
-    if mkdir(oldRoot, 0o700) != 0 && errno != EEXIST { die("mkdir .old") }
+    if mkdir(oldRoot, 0o700) != 0 { die("mkdir .old") }
     if orbit_pivot_root(root, oldRoot) != 0 { die("pivot_root") }
     if chdir("/") != 0 { die("chdir") }
     if umount2("/.old", mntDetach) != 0 { die("umount old root") }

@@ -1,25 +1,42 @@
-# Orbit For LunaOS
+# Orbit
 
-## Boot Flow
+Orbit currently contains two separate components. They do not exchange keys or coordinate boot.
 
-Boot Flow in BootFlow.md
+## Satilite Linux container launcher
 
-### Sequence Summary
+`Satilite` starts a process in new mount, UTS, IPC, PID, and (by default) network namespaces. It pivots into an existing root filesystem, mounts private `/proc` and `/dev`, applies cgroup v2 limits, closes inherited file descriptors, sets `no_new_privs`, and drops Linux capabilities before executing the command.
 
-**LunaCore (seL4)**
-1. **Start** → **Launch GRUB** → **LunaCore**
-2. **Start seL4**
-3. **Decrypt Disk**
-4. **Sign Key** — hands key off to the Linux branch's *Decrypt Disk*
-5. **Start Orbit** — signals the Linux branch to *Launch OrbitED*
-6. **Verify Signs** — signals the Linux branch to *Launch SystemD*
+Build the launcher with Swift 6.4.4 on Linux:
 
-**Linux**
-1. **Start** → **Launch GRUB** → **Linux**
-2. **Wait for key** — receives key from LunaCore's *Sign Key*
-3. **Decrypt Disk** → **Load Kernel**
-4. **Launch OrbitED** — coordinated with LunaCore's *Start Orbit*
-5. **Launch SystemD** — coordinated with LunaCore's *Verify Signs*
-6. **Launch Other Stuff (Under Orbit)**
+```sh
+cd Satilite
+swift build -c release
+```
 
-Nandri Vanakkam
+Run it with a root filesystem directory:
+
+```sh
+orbit /path/to/rootfs /bin/sh
+```
+
+Host networking is opt-in with `--share-host-network`. The launcher needs permission to create cgroups and namespaces. Deployment requires an explicit destination:
+
+```sh
+make deploy HOST=user@host DEST=/remote/orbit SDK=aarch64-swift-linux-musl
+```
+
+## L4 seL4 policy manager
+
+`L4` is an AArch64 seL4 root task for the QEMU `virt` machine. It initializes a VirtIO block device and a serial policy manager. At startup, enter a 64-byte master key as 128 hexadecimal characters; the key is not compiled into the image. Policy records contain an executable SHA-256, an allowlist for syscall IDs 0 through 3583, and an HMAC-SHA-256 integrity tag.
+
+Prepare the pinned seL4 Rust dependency and build the root-task ELF:
+
+```sh
+cd L4
+./bootstrap.sh
+./build.sh
+```
+
+On Windows, use `bootstrap.ps1` and `build.ps1`. The dependency revision is pinned in those scripts. The build produces a root-task binary; it does not produce a bootable seL4 image or ISO.
+
+The policy manager stores and reads policy records. Orbit does not yet load application binaries, verify their hashes against these records at execution, enforce syscall policy, or pass keys between seL4 and Linux. The boot coordination described in [BootFlow.md](BootFlow.md) is a design plan, not implemented behavior.
